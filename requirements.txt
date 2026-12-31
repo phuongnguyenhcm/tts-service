@@ -1,0 +1,5 @@
+python-dotenv
+piper-tts
+edge-tts
+fastapi
+uvicorn

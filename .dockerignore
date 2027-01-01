@@ -1,0 +1,63 @@
+# Git & Version Control
+.git
+.gitignore
+.gitattributes
+
+# Python cache & compiled files
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+
+# Virtual environments
+venv/
+.venv/
+env/
+ENV/
+env.bak/
+venv.bak/
+
+# Environment variables & Secrets (Rất quan trọng để tránh lộ key)
+.env
+.env.*
+*.pem
+*.key
+
+# Testing & Coverage
+.pytest_cache/
+.coverage
+htmlcov/
+.tox/
+.nox/
+.mypy_cache/
+.ruff_cache/
+tests/
+
+# IDE & Editor configs
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS generated files
+.DS_Store
+Thumbs.db
+
+# Docker files (không cần copy chính nó vào image)
+Dockerfile
+docker-compose*.yml
+.dockerignore
+
+# Logs & Temp files
+*.log
+logs/
+tmp/
+temp/
+
+# Documentation
+README.md
+docs/models.json
+models/
+**/__pycache__/

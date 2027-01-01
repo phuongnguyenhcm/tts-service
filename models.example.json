@@ -1,0 +1,20 @@
+[
+  {
+    "id": "piper-vi-fast",
+    "description": "Local Piper Vietnamese voice with rule-based cleanup only",
+    "preload": true,
+    "max_concurrency": 1,
+    "voice": {
+      "type": "piper",
+      "model_path": "models/vi_VN-vais1000-medium.onnx",
+      "length_scale": 1.2
+    },
+    "normalizer": {
+      "type": "basic"
+    },
+    "chunking": {
+      "first_chunk_chars": 180,
+      "max_chunk_chars": 700
+    }
+  },
+]

@@ -229,3 +229,9 @@ __marimo__/
 .env
 .env.*
 .venv/
+
+# Models 
+# Local model weights & runtime config
+/models/
+models.json
+!models.example.json

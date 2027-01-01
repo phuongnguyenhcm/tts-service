@@ -3,3 +3,4 @@ piper-tts
 edge-tts
 fastapi
 uvicorn
+lameenc

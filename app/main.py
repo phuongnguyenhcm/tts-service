@@ -36,6 +36,7 @@ app.add_middleware(
     allow_headers=["*"],
     expose_headers=[
         "X-Model-Id",
+        "Content-Disposition",
         "X-Audio-Format",
         "X-Audio-Sample-Rate",
         "X-Audio-Channels",
@@ -68,4 +69,3 @@ if __name__ == "__main__":
         port=settings.app_port,
         log_level=settings.log_level.lower(),
     )
-

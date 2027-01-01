@@ -6,14 +6,15 @@ from contextlib import aclosing
 from app.services import ModelRegistry
 
 from app.core import (
-    TextChunker, 
+    TextChunker,
     InvalidOptionsError,
-    AudioData,  
-    AudioStream, 
-    ModelEntry, 
-    SynthesisOptions
+    AudioData,
+    AudioEncoder,   # thêm
+    AudioStream,
+    ModelEntry,
+    OutputFormat,   # thêm
+    SynthesisOptions,
 )
-
 
 class SpeechService:
     """Engine-agnostic orchestrator: TextChunker -> Normalizer -> TTS -> AudioQueue."""
@@ -22,14 +23,16 @@ class SpeechService:
         self,
         registry: ModelRegistry,
         *,
+        encoder: AudioEncoder | None = None,  
         text_queue_size: int = 4,
         audio_queue_size: int = 4,
     ) -> None:
         if text_queue_size < 1 or audio_queue_size < 1:
             raise InvalidOptionsError("Queue sizes must be at least 1.")
         self.registry = registry
+        self.encoder = encoder or AudioEncoder()
         self.text_queue_size = text_queue_size
-        self.audio_queue_size = audio_queue_size
+        self.audio_queue_size = audio_queue_size    
 
     async def prepare_stream(
         self,
@@ -48,27 +51,43 @@ class SpeechService:
         if not raw_chunks:
             raise InvalidOptionsError("Input text has no readable content after cleaning.")
 
+        # Trong prepare_stream(...)
         if not entry.engine.is_loaded:
             await entry.engine.load()
-
-        headers, media_type = self._build_headers(entry)
-        chunks = self._run_pipeline(entry, raw_chunks, opts)
+        
+        passthrough = self._should_passthrough(entry, opts.output_format)
+        headers, media_type = self._build_headers(entry, opts.output_format)
+        raw_stream = self._run_pipeline(entry, raw_chunks, opts)
+        
+        if passthrough:
+            chunks = raw_stream
+        else:
+            engine_fmt = entry.engine.output_format
+            chunks = self.encoder.encode_stream(
+                raw_stream,
+                fmt=opts.output_format,
+                sample_rate=engine_fmt.sample_rate,
+                channels=engine_fmt.channels,
+                sample_width=engine_fmt.sample_width or 2,
+            )
         return AudioStream(media_type=media_type, headers=headers, chunks=chunks)
 
-    @staticmethod
-    def _build_headers(entry: ModelEntry) -> tuple[dict[str, str], str]:
-        """Build HTTP stream headers and media type from the engine's output_format."""
-        fmt = entry.engine.output_format
+    def _build_headers(
+        self, entry: ModelEntry, output_format: OutputFormat
+    ) -> tuple[dict[str, str], str]:
+        """Build HTTP stream headers and media type from engine format and target output."""
+        engine_fmt = entry.engine.output_format
+        meta = self.encoder.get_meta(output_format)
         headers = {
             "X-Model-Id": entry.id,
-            "X-Audio-Format": fmt.format,
-            "X-Audio-Sample-Rate": str(fmt.sample_rate),
-            "X-Audio-Channels": str(fmt.channels),
+            "X-Audio-Format": meta.format,
+            "X-Audio-Sample-Rate": str(engine_fmt.sample_rate),
+            "X-Audio-Channels": str(engine_fmt.channels),
             "Cache-Control": "no-cache",
         }
-        if fmt.sample_width is not None:
-            headers["X-Audio-Sample-Width"] = str(fmt.sample_width)
-        return headers, fmt.mime_type
+        if output_format in ("pcm", "wav") and engine_fmt.sample_width is not None:
+            headers["X-Audio-Sample-Width"] = str(engine_fmt.sample_width)
+        return headers, meta.mime_type   
 
     @staticmethod
     def _chunk_text(text: str, entry: ModelEntry) -> list[str]:
@@ -83,6 +102,18 @@ class SpeechService:
             text,
             first_chunk_chars=first_chars,
             max_chunk_chars=max_chars,
+        )
+
+    @staticmethod
+    def _should_passthrough(entry: ModelEntry, output_format: OutputFormat) -> bool:
+        """Pass-through khi engine đã xuất định dạng nén (vd: Edge trả mp3)."""
+        engine_fmt = entry.engine.output_format.format
+        if engine_fmt.startswith("pcm"):
+            return False
+        if engine_fmt == output_format:
+            return True
+        raise InvalidOptionsError(
+            f"Model '{entry.id}' outputs '{engine_fmt}' and does not support '{output_format}'."
         )
 
     async def _run_pipeline(
@@ -164,7 +195,7 @@ class SpeechService:
         text: str,
         options: SynthesisOptions | None = None,
     ) -> AudioData:
-        """Clean, normalize, and synthesize text into a complete audio payload."""
+        """Clean, normalize, and synthesize text into a complete encoded audio payload."""
         if not text or not text.strip():
             raise InvalidOptionsError("Input text must not be empty.")
 
@@ -178,6 +209,8 @@ class SpeechService:
         if not entry.engine.is_loaded:
             await entry.engine.load()
 
+        passthrough = self._should_passthrough(entry, opts.output_format)
+
         normalized_parts: list[str] = []
         for raw_chunk in raw_chunks:
             normalized = await entry.normalizer.normalize(raw_chunk)
@@ -188,5 +221,34 @@ class SpeechService:
         if not normalized_text:
             raise InvalidOptionsError("Input text has no readable content after cleaning.")
 
+        pcm_parts: list[bytes] = []
         async with entry.semaphore:
-            return await entry.engine.synthesize(normalized_text, opts)
+            async with aclosing(
+                entry.engine.iter_audio(normalized_text, opts)
+            ) as audio_stream:
+                async for audio_bytes in audio_stream:
+                    if audio_bytes:
+                        pcm_parts.append(audio_bytes)
+
+        raw_audio = b"".join(pcm_parts)
+        engine_fmt = entry.engine.output_format
+        meta = self.encoder.get_meta(opts.output_format)
+
+        if passthrough:
+            encoded_data = raw_audio
+        else:
+            encoded_data = await asyncio.to_thread(
+                self.encoder.encode_bytes,
+                raw_audio,
+                fmt=opts.output_format,
+                sample_rate=engine_fmt.sample_rate,
+                channels=engine_fmt.channels,
+                sample_width=engine_fmt.sample_width or 2,
+            )
+
+        return AudioData(
+            data=encoded_data,
+            format=meta.ext,
+            mime_type=meta.mime_type,
+            sample_rate=engine_fmt.sample_rate,
+        )        

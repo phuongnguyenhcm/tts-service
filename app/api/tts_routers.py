@@ -4,37 +4,13 @@ from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import Response, StreamingResponse
-from pydantic import BaseModel, Field, field_validator
 
-from app.core import MAX_SPEED, MIN_SPEED, SynthesisOptions
+from app.dtos import SynthesizeRequest
 from app.services import SpeechService
 
 logger = logging.getLogger(__name__)
 
 tts_router = APIRouter(prefix="/tts", tags=["TTS"])
-
-
-class SynthesizeRequest(BaseModel):
-    text: str = Field(..., min_length=1, max_length=10_000)
-    model_id: str = Field(..., min_length=1)
-    voice: str | None = None
-    speed: float = Field(default=1.0, ge=MIN_SPEED, le=MAX_SPEED, allow_inf_nan=False)
-    extra: dict[str, Any] = Field(default_factory=dict)
-
-    @field_validator("text", "model_id")
-    @classmethod
-    def _reject_blank(cls, value: str) -> str:
-        cleaned = value.strip()
-        if not cleaned:
-            raise ValueError("must not be empty or whitespace")
-        return cleaned
-
-    def to_options(self) -> SynthesisOptions:
-        return SynthesisOptions(
-            voice=self.voice,
-            speed=self.speed,
-            extra=self.extra,
-        )
 
 
 def _get_service(request: Request) -> SpeechService:
@@ -121,4 +97,3 @@ async def synthesize(payload: SynthesizeRequest, request: Request) -> Response:
         media_type=audio.mime_type,
         headers=headers,
     )
-
